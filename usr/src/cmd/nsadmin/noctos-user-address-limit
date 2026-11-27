@@ -1,0 +1,26 @@
+*
+* This file and its contents are supplied under the terms of the
+* Common Development and Distribution License ("CDDL"), version 1.0.
+* You may only use this file in accordance with the terms of version
+* 1.0 of the CDDL.
+*
+* A full copy of the text of the CDDL should have accompanied this
+* source.  A copy of the CDDL is also available via the Internet at
+* http://www.illumos.org/license/CDDL.
+*
+*
+*
+* NoctOS default: limit 64-bit user address space to 47 bits.
+*
+* Programs that keep type tags in the upper bits of pointers, such as the
+* JavaScript engine in Firefox, assume that user addresses fit in 47 bits,
+* as they do on Linux.  By default illumos places 64-bit user mappings just
+* below 0xfffffc8000000000, which such programs cannot represent, and they
+* crash at start.  This sets the top of user address space to just under
+* 128 TB.  OpenIndiana ships the same value.
+*
+* The kernel reads the files in /etc/system.d before /etc/system, so a
+* later "set _userlimit" in /etc/system overrides this one.  A change
+* takes effect at the next boot.
+*
+set _userlimit=0x7fffc0000000

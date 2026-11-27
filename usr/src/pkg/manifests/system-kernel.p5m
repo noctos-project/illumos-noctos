@@ -83,6 +83,7 @@ file path=etc/name_to_sysnum group=sys \
 dir  path=etc/sock2path.d group=sys
 file path=etc/sock2path.d/system%2Fkernel group=sys
 file path=etc/system group=sys original_name=SUNWckr:etc/system preserve=true
+file path=etc/system.d/noctos-user-address-limit group=sys preserve=true
 dir  path=kernel group=sys
 $(i386_ONLY)dir path=kernel/$(ARCH64) group=sys
 $(i386_ONLY)file path=kernel/$(ARCH64)/genunix group=sys mode=0755
