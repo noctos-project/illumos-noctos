@@ -147,6 +147,7 @@ static vmem_t		*inotify_minor;		/* minor number arena */
 static void		*inotify_softstate;	/* softstate pointer */
 static inotify_state_t	*inotify_state;		/* global list if state */
 static avl_tree_t	inotify_vps;		/* per-vnode containers */
+static kmutex_t		inotify_vps_lock;	/* lock protecting inotify_vps */
 static ddi_periodic_t	inotify_cleaner;	/* cyclic for cleaning */
 static uint64_t		inotify_cleangen;	/* cleaner generation num */
 
@@ -156,6 +157,15 @@ static uint64_t		inotify_cleangen;	/* cleaner generation num */
  * Most things don't have to take both inotify_lock and an ins_lock at the
  * same time. If anything does, take inotify_lock then the ins_lock
  * (inotify_clean_all does this).
+ *
+ * The tree of per-vnode containers, inotify_vps, has its own lock,
+ * inotify_vps_lock. Watches are installed on and removed from vnodes with a
+ * state's ins_lock held, so the full order is:
+ *
+ *	inotify_lock -> ins_lock -> inotify_vps_lock -> ivp_lock
+ *
+ * In particular, inotify_lock must never be taken with an ins_lock held:
+ * inotify_clean_all() and inotify_close() take the two in the other order.
  */
 
 static void inotify_watch_event(inotify_watch_t *, uint64_t, char *);
@@ -664,7 +674,7 @@ inotify_vp_cmp(const void *lp, const void *rp)
 
 /*
  * Lock-free refcount; safe because fem_install() and fem_uninstall() on the
- * same vnode are serialised under inotify_lock, so a hold cannot race a
+ * same vnode are serialised under inotify_vps_lock, so a hold cannot race a
  * release that would drop the count to zero.
  */
 static void
@@ -773,7 +783,8 @@ inotify_fem_install(vnode_t *vp, inotify_watch_t *watch)
 	if (vp->v_type == VCHR || vp->v_type == VBLK)
 		return (0);
 
-	mutex_enter(&inotify_lock);
+	ASSERT(!MUTEX_HELD(&inotify_lock));
+	mutex_enter(&inotify_vps_lock);
 	ivp = avl_find(&inotify_vps, &key, NULL);
 	if (ivp == NULL) {
 		/*
@@ -794,7 +805,7 @@ inotify_fem_install(vnode_t *vp, inotify_watch_t *watch)
 			list_destroy(&ivp->ivp_watches);
 			mutex_destroy(&ivp->ivp_lock);
 			kmem_free(ivp, sizeof (*ivp));
-			mutex_exit(&inotify_lock);
+			mutex_exit(&inotify_vps_lock);
 			return (err);
 		}
 
@@ -806,7 +817,7 @@ inotify_fem_install(vnode_t *vp, inotify_watch_t *watch)
 	ivp->ivp_nwatches++;
 	mutex_exit(&ivp->ivp_lock);
 
-	mutex_exit(&inotify_lock);
+	mutex_exit(&inotify_vps_lock);
 	return (0);
 }
 
@@ -823,7 +834,8 @@ inotify_fem_uninstall(vnode_t *vp, inotify_watch_t *watch)
 	if (vp->v_type == VCHR || vp->v_type == VBLK)
 		return (0);
 
-	mutex_enter(&inotify_lock);
+	ASSERT(!MUTEX_HELD(&inotify_lock));
+	mutex_enter(&inotify_vps_lock);
 	ivp = avl_find(&inotify_vps, &key, NULL);
 	VERIFY3P(ivp, !=, NULL);
 
@@ -848,7 +860,7 @@ inotify_fem_uninstall(vnode_t *vp, inotify_watch_t *watch)
 		 * release callback if there were no in-flight FEM despatches.
 		 */
 	}
-	mutex_exit(&inotify_lock);
+	mutex_exit(&inotify_vps_lock);
 
 	return (err);
 }
